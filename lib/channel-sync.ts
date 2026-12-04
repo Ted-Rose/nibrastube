@@ -166,7 +166,7 @@ export async function backfillChannel(
       // instead of leaving the approval "Syncing…" forever.
       if (err instanceof YouTubeNotFoundError) {
         await retireDeadUploadsPlaylist(channel.id);
-        return added;
+        break;
       }
       throw err;
     }

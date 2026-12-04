@@ -511,7 +511,11 @@ docs/reviews/                   Committed Oct 2026 code audit —
   passwords can be 4 chars vs parents' 6.
 - **Channel sync:** approving a channel backfills its uploads
   playlist in the background (`after()`), resumable via
-  `backfillPageToken`. Daily sync (`/api/sync-channels`, fired by
+  `backfillPageToken`. A `playlistNotFound` on that playlist
+  (auto-generated Topic channels advertise a dead one) retires the
+  channel — `uploadsPlaylistId` is nulled and every approval marked
+  `backfillComplete` — instead of 404ing every daily sync behind a
+  permanent "Syncing…" badge. Daily sync (`/api/sync-channels`, fired by
   the Vercel cron at 04:00 UTC or a once/day client ping) polls
   newest uploads until it hits a known videoId. Manual unpin of a
   synced video → tombstone; un-approving a

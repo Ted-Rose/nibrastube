@@ -13,6 +13,8 @@ import {
   getUploadsPage,
   getVideosBatch,
   isYouTubeQuotaError,
+  YouTubeNotFoundError,
+  type UploadsPage,
 } from "@/lib/youtube";
 import {
   invalidateProfileFeed,
@@ -153,7 +155,21 @@ export async function backfillChannel(
 
   for (let page = 0; page < MAX_BACKFILL_PAGES_PER_RUN; page++) {
     if (!(await isChannelSyncEnabled(profileId, channel.id))) break;
-    const result = await getUploadsPage(channel.uploadsPlaylistId, pageToken);
+    let result: UploadsPage;
+    try {
+      result = await getUploadsPage(
+        channel.uploadsPlaylistId,
+        pageToken
+      );
+    } catch (err) {
+      // A dead uploads playlist can never be backfilled — retire it
+      // instead of leaving the approval "Syncing…" forever.
+      if (err instanceof YouTubeNotFoundError) {
+        await retireDeadUploadsPlaylist(channel.id);
+        break;
+      }
+      throw err;
+    }
     added += await upsertVideosAndWhitelist(
       profileId,
       channel.id,
@@ -190,6 +206,25 @@ export async function backfillChannel(
   return added;
 }
 
+// Auto-generated "Topic" channels advertise an uploads playlist that
+// playlistItems 404s on — nothing to sync, now or later. Mark every
+// approval complete (the dead playlist is equally un-fetchable for all
+// profiles) and drop the id so polls stop spending quota on it.
+async function retireDeadUploadsPlaylist(channelId: string) {
+  await db
+    .update(channels)
+    .set({ uploadsPlaylistId: null })
+    .where(eq(channels.id, channelId));
+  await db
+    .update(whitelistedChannels)
+    .set({
+      backfillComplete: true,
+      backfillPageToken: null,
+      lastSyncAt: new Date(),
+    })
+    .where(eq(whitelistedChannels.channelId, channelId));
+}
+
 /**
  * Incremental poll: fetch newest uploads until hitting a videoId already
  * whitelisted for the profile, then insert the new batch.
@@ -207,7 +242,20 @@ export async function pollChannel(
   let hitKnown = false;
 
   for (let page = 0; page < MAX_POLL_PAGES_PER_RUN && !hitKnown; page++) {
-    const result = await getUploadsPage(channel.uploadsPlaylistId, pageToken);
+    let result: UploadsPage;
+    try {
+      result = await getUploadsPage(
+        channel.uploadsPlaylistId,
+        pageToken
+      );
+    } catch (err) {
+      // The playlist died since the backfill — retire it the same way.
+      if (err instanceof YouTubeNotFoundError) {
+        await retireDeadUploadsPlaylist(channel.id);
+        return 0;
+      }
+      throw err;
+    }
     if (result.videoIds.length === 0) break;
 
     const known = await db.query.whitelistedVideos.findMany({

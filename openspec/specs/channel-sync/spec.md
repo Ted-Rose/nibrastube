@@ -70,6 +70,27 @@ exclusions.
   `nextPageToken`, so resume refetches the page instead of skipping
   it
 
+### Requirement: A dead uploads playlist retires the channel
+
+`getUploadsPage` SHALL translate a `playlistNotFound` response into
+`YouTubeNotFoundError`, and the sync SHALL retire the channel: NULL
+the shared `channels.uploadsPlaylistId` and mark every
+`whitelisted_channels` row for it `backfillComplete` with a cleared
+`backfillPageToken`.
+
+#### Scenario: Topic channel approval completes instantly
+
+- **WHEN** a parent approves a channel whose uploads playlist 404s
+  with `playlistNotFound`
+- **THEN** its approvals are marked `backfillComplete` instead of
+  retrying the dead playlist on every daily sync
+
+#### Scenario: Playlist dies after the backfill completed
+
+- **WHEN** a poll hits `playlistNotFound` on an already-synced
+  channel
+- **THEN** the channel is retired the same way and no longer polled
+
 ### Requirement: Daily sync polls newest uploads
 
 `syncAllChannels` SHALL process ≤50 channels per run ordered

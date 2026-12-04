@@ -497,15 +497,30 @@ export async function getUploadsPage(
 ): Promise<UploadsPage> {
   if (!API_KEY) throw new Error("YOUTUBE_API_KEY is not defined");
 
-  const response = await axios.get(`${BASE_URL}/playlistItems`, {
-    params: {
-      part: "snippet,contentDetails",
-      playlistId,
-      maxResults: 50,
-      pageToken,
-      key: API_KEY,
-    },
-  });
+  let response;
+  try {
+    response = await axios.get(`${BASE_URL}/playlistItems`, {
+      params: {
+        part: "snippet,contentDetails",
+        playlistId,
+        maxResults: 50,
+        pageToken,
+        key: API_KEY,
+      },
+    });
+  } catch (err) {
+    // Auto-generated "Topic" channels advertise an uploads playlist
+    // that playlistItems 404s on — a routine upstream miss like a
+    // deleted video, typed so sync can retire the dead playlist.
+    if (
+      axios.isAxiosError(err) &&
+      err.response?.data != null &&
+      JSON.stringify(err.response.data).includes("playlistNotFound")
+    ) {
+      throw new YouTubeNotFoundError(playlistId);
+    }
+    throw err;
+  }
 
   return {
     videoIds: (response.data.items || [])

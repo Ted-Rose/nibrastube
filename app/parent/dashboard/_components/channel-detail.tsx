@@ -21,11 +21,10 @@ import {
 } from "@/lib/youtube";
 import { upsertVideoRows } from "@/lib/video-cache";
 import { invalidateProfilesWhitelisting } from "@/lib/feed-cache";
-import { approveChannel } from "@/app/actions/channels";
 import { loadChannelUploads } from "@/app/actions/channel-videos";
 import { BackLink } from "@/components/back-link";
+import { ApproveChannelButton } from "./approve-channel-button";
 import { ChannelUploadsList } from "./channel-uploads-list";
-import { SubmitButton } from "@/components/submit-button";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -251,21 +250,16 @@ export async function ChannelDetail({
                   <Check size={18} className="mr-2" /> Approved
                 </Button>
               ) : (
-                <form
-                  action={approveChannel.bind(
-                    null,
-                    profileId,
-                    channelId
-                  )}
+                <ApproveChannelButton
+                  size="touch"
+                  profileId={profileId}
+                  channelId={channelId}
+                  channelTitle={details.title}
+                  profileName={profileName}
+                  className="w-full"
                 >
-                  <SubmitButton
-                    size="touch"
-                    pendingLabel="Approving…"
-                    className="w-full"
-                  >
-                    Approve channel for {profileName}
-                  </SubmitButton>
-                </form>
+                  Approve channel for {profileName}
+                </ApproveChannelButton>
               )}
             </div>
           </div>

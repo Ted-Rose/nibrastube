@@ -146,7 +146,8 @@ app/
                                 pin/Approved/Blocked states),
                                 pinned-videos-panel, search-results-
                                 grid (token-keyed infinite scroll),
-                                song-import-form
+                                approve-channel-button (search-sync
+                                consent modal), song-import-form
   parent/profiles/              Manage kids + send invites
   kids/                         "Who's watching?" profile picker;
                                 layout adds YouTube preconnect hints
@@ -401,7 +402,8 @@ docs/reviews/                   Committed Oct 2026 code audit —
   `isShort` marks Shorts (derived at fetch time: ≤60 s or `#shorts`
   in title/description/tags — the API exposes no flag)
 - `channels` — global YouTube channel cache, PK = `UC...` ID, stores
-  `uploadsPlaylistId`
+  `uploadsPlaylistId` + `syncViaSearch` (consented fallback for
+  channels with dead/absent uploads playlists — Topic channels)
 - `songs` — global registry of songs parsed from timestamped comments
   or description chapters on compilation videos (title + `videoId` +
   `startSeconds`/`endSeconds`; `endSeconds` NULL = play to video end;
@@ -512,10 +514,14 @@ docs/reviews/                   Committed Oct 2026 code audit —
 - **Channel sync:** approving a channel backfills its uploads
   playlist in the background (`after()`), resumable via
   `backfillPageToken`. A `playlistNotFound` on that playlist
-  (auto-generated Topic channels advertise a dead one) retires the
-  channel — `uploadsPlaylistId` is nulled and every approval marked
-  `backfillComplete` — instead of 404ing every daily sync behind a
-  permanent "Syncing…" badge. Daily sync (`/api/sync-channels`, fired by
+  (auto-generated Topic channels advertise a dead one) prompts a
+  quota warning at approve time — consent sets
+  `channels.syncViaSearch` and backfill/poll page
+  `search.list?channelId=` (~100 units/page vs ~1; ≤15 backfill /
+  ≤2 poll pages per run); declining retires the channel —
+  `uploadsPlaylistId` nulled, approval marked `backfillComplete` —
+  instead of 404ing every daily sync behind a permanent
+  "Syncing…" badge. Daily sync (`/api/sync-channels`, fired by
   the Vercel cron at 04:00 UTC or a once/day client ping) polls
   newest uploads until it hits a known videoId. Manual unpin of a
   synced video → tombstone; un-approving a

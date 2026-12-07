@@ -22,15 +22,25 @@ import {
   captureYouTubeException,
   channelRowValues,
   getChannelDetails,
+  getUploadsPage,
   isYouTubeQuotaError,
+  YouTubeNotFoundError,
 } from "@/lib/youtube";
-import { backfillChannel, pollChannel } from "@/lib/channel-sync";
+import {
+  backfillChannel,
+  pollChannel,
+  retireDeadUploadsPlaylist,
+} from "@/lib/channel-sync";
 import { invalidateProfileFeed } from "@/lib/feed-cache";
 import { captureProviderException, flushSentryEvents } from "@/lib/report";
 
-export async function approveChannel(profileId: string, channelId: string) {
+export async function approveChannel(
+  profileId: string,
+  channelId: string,
+  opts?: { allowSearchSync?: boolean }
+): Promise<{ needsSearchSync: boolean }> {
   const session = await getSession();
-  if (!session) return;
+  if (!session) return { needsSearchSync: false };
   await requireParentUnlocked();
   await assertCanManageProfile(session, profileId);
 
@@ -63,51 +73,88 @@ export async function approveChannel(profileId: string, channelId: string) {
     .values({ profileId, channelId })
     .onConflictDoNothing();
 
-  // 3. Backfill existing uploads in the background; the daily sync resumes
+  // 3. A channel whose uploads playlist can't be listed at all
+  //    (auto-generated "Topic" channels advertise a dead one) can only
+  //    sync via search.list — ~100 quota units/page vs ~1 — so it
+  //    needs explicit parent consent first. Until allowSearchSync
+  //    comes back true the approval stays saved but retired.
+  const channel = await db.query.channels.findFirst({
+    where: eq(channels.id, channelId),
+  });
+  let needsSearchSync = false;
+  if (channel && !channel.syncViaSearch) {
+    let listable = !!channel.uploadsPlaylistId;
+    if (channel.uploadsPlaylistId) {
+      try {
+        await getUploadsPage(channel.uploadsPlaylistId);
+      } catch (err) {
+        // Only a 404 proves the playlist is dead; quota/network
+        // errors leave it "unknown" — fall through to the normal
+        // playlist path and let the sync retry it as before.
+        if (err instanceof YouTubeNotFoundError) listable = false;
+      }
+    }
+    if (!listable) {
+      if (opts?.allowSearchSync) {
+        await db
+          .update(channels)
+          .set({ syncViaSearch: true, uploadsPlaylistId: null })
+          .where(eq(channels.id, channelId));
+      } else {
+        needsSearchSync = true;
+        await retireDeadUploadsPlaylist(channelId);
+      }
+    }
+  }
+
+  // 4. Backfill existing uploads in the background; the daily sync resumes
   //    via backfillPageToken if this doesn't finish. Skipped entirely when
   //    the profile's owner has paused sync for this channel — approving a
   //    paused channel contributes no videos until resumed.
-  after(async () => {
-    try {
-      const channel = await db.query.channels.findFirst({
-        where: eq(channels.id, channelId),
-      });
-      const whitelist = await db.query.whitelistedChannels.findFirst({
-        where: and(
-          eq(whitelistedChannels.profileId, profileId),
-          eq(whitelistedChannels.channelId, channelId)
-        ),
-      });
-      const profile = await db.query.profiles.findFirst({
-        where: eq(profiles.id, profileId),
-      });
-      const exclusion = profile
-        ? await db.query.channelSyncExclusions.findFirst({
-            where: and(
-              eq(channelSyncExclusions.parentId, profile.parentId),
-              eq(channelSyncExclusions.channelId, channelId)
-            ),
-          })
-        : undefined;
-      if (channel && whitelist && profile && !exclusion) {
-        await backfillChannel(profileId, { whitelist, channel });
+  if (!needsSearchSync) {
+    after(async () => {
+      try {
+        const channel = await db.query.channels.findFirst({
+          where: eq(channels.id, channelId),
+        });
+        const whitelist = await db.query.whitelistedChannels.findFirst({
+          where: and(
+            eq(whitelistedChannels.profileId, profileId),
+            eq(whitelistedChannels.channelId, channelId)
+          ),
+        });
+        const profile = await db.query.profiles.findFirst({
+          where: eq(profiles.id, profileId),
+        });
+        const exclusion = profile
+          ? await db.query.channelSyncExclusions.findFirst({
+              where: and(
+                eq(channelSyncExclusions.parentId, profile.parentId),
+                eq(channelSyncExclusions.channelId, channelId)
+              ),
+            })
+          : undefined;
+        if (channel && whitelist && profile && !exclusion) {
+          await backfillChannel(profileId, { whitelist, channel });
+        }
+      } catch (err) {
+        console.error(`Backfill failed for channel ${channelId}:`, err);
+        // Quota/outage → warning; anything else (e.g. a DB write)
+        // is a real bug → error.
+        captureYouTubeException(err);
+      } finally {
+        // The SDK flushes when the action returns, which races this
+        // post-response work — drain again so captures above send.
+        await flushSentryEvents();
       }
-    } catch (err) {
-      console.error(`Backfill failed for channel ${channelId}:`, err);
-      // Quota/outage → warning; anything else (e.g. a DB write)
-      // is a real bug → error.
-      captureYouTubeException(err);
-    } finally {
-      // The SDK flushes when the action returns, which races this
-      // post-response work — drain again so captures above send.
-      await flushSentryEvents();
-    }
-  });
+    });
+  }
 
   // The approved-channel tile appears on the kids Channels tab now;
   // backfill's own inserts invalidate again as videos land.
   invalidateProfileFeed(profileId);
   revalidatePath(`/parent/dashboard`);
+  return { needsSearchSync };
 }
 
 /**

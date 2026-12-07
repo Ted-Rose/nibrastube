@@ -1,0 +1,1 @@
+ALTER TABLE "channels" ADD COLUMN "sync_via_search" boolean DEFAULT false NOT NULL;

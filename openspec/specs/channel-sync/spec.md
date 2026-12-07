@@ -91,6 +91,35 @@ the shared `channels.uploadsPlaylistId` and mark every
   channel
 - **THEN** the channel is retired the same way and no longer polled
 
+### Requirement: Search sync is consent-gated at approve time
+
+When the uploads playlist is absent or `playlistNotFound` at
+approve time, `approveChannel` SHALL keep the approval unsynced
+(retired) and answer `needsSearchSync` — no `search.list` call
+runs. Only an explicit `allowSearchSync` re-invocation SHALL set
+`channels.syncViaSearch`; backfill and poll then page
+`search.list?channelId=&order=date` (≤15 / ≤2 pages per run,
+resumable via `backfillPageToken`).
+
+#### Scenario: Topic channel prompts before search sync
+
+- **WHEN** a parent approves a channel whose uploads playlist is
+  dead or absent and has not consented
+- **THEN** the approval is saved unsynced and `needsSearchSync` is
+  returned so the UI can warn about search-sync quota cost
+
+#### Scenario: Consented search sync backfills via search
+
+- **WHEN** the parent confirms the quota warning
+- **THEN** `syncViaSearch` is set and uploads are paged via
+  search.list, resumable via `backfillPageToken`
+
+#### Scenario: Consent persists per channel
+
+- **WHEN** a `syncViaSearch` channel is approved for another
+  profile
+- **THEN** its backfill pages search.list without re-prompting
+
 ### Requirement: Daily sync polls newest uploads
 
 `syncAllChannels` SHALL process ≤50 channels per run ordered

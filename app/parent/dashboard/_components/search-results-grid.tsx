@@ -2,9 +2,8 @@
 
 import Link from "next/link";
 import { Check } from "@phosphor-icons/react";
-import { approveChannel } from "@/app/actions/channels";
+import { ApproveChannelButton } from "./approve-channel-button";
 import { DashboardVideoCard } from "./dashboard-video-card";
-import { SubmitButton } from "@/components/submit-button";
 import { TokenPagerSentinel } from "@/components/token-pager-sentinel";
 import { Button } from "@/components/ui/button";
 import {
@@ -177,22 +176,20 @@ function ChannelResultCard({
             <Check size={18} className="mr-2" /> Approved
           </Button>
         ) : (
-          <form
-            action={approveChannel.bind(null, profileId, channel.id)}
-            className="w-full"
+          <ApproveChannelButton
+            variant="outline"
+            size="touch"
+            profileId={profileId}
+            channelId={channel.id}
+            channelTitle={channel.title}
+            profileName={profileName}
+            className={cn(
+              "w-full transition-colors",
+              "hover:bg-primary hover:text-white"
+            )}
           >
-            <SubmitButton
-              variant="outline"
-              size="touch"
-              pendingLabel="Approving…"
-              className={cn(
-                "w-full transition-colors",
-                "hover:bg-primary hover:text-white"
-              )}
-            >
-              Approve Channel for {profileName}
-            </SubmitButton>
-          </form>
+            Approve Channel for {profileName}
+          </ApproveChannelButton>
         )}
       </CardFooter>
     </Card>

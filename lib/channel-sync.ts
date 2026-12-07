@@ -13,6 +13,7 @@ import {
   getUploadsPage,
   getVideosBatch,
   isYouTubeQuotaError,
+  searchChannelUploads,
   YouTubeNotFoundError,
   type UploadsPage,
 } from "@/lib/youtube";
@@ -27,6 +28,12 @@ const MAX_CHANNELS_PER_RUN = 50;
 // ~2000 videos per run; resume via backfillPageToken
 const MAX_BACKFILL_PAGES_PER_RUN = 40;
 const MAX_POLL_PAGES_PER_RUN = 5; // ~250 newest uploads checked per poll
+// search.list costs ~100 units/page vs ~1 for playlistItems — the
+// consented fallback for channels with no listable uploads (Topic
+// channels) is capped far lower: ~750 videos per backfill run,
+// ~100 newest uploads checked per daily poll.
+const MAX_SEARCH_BACKFILL_PAGES_PER_RUN = 15;
+const MAX_SEARCH_POLL_PAGES_PER_RUN = 2;
 
 type ChannelRow = typeof channels.$inferSelect;
 
@@ -137,7 +144,11 @@ export async function backfillChannel(
   row: ChannelJoin
 ): Promise<number> {
   const { whitelist, channel } = row;
-  if (!channel.uploadsPlaylistId) {
+  // Search-synced channels (parent-consented — their uploads
+  // playlist is missing/dead) page search.list instead of
+  // playlistItems at ~100x the quota cost, hence a lower page cap.
+  const viaSearch = channel.syncViaSearch;
+  if (!viaSearch && !channel.uploadsPlaylistId) {
     await db
       .update(whitelistedChannels)
       .set({ backfillComplete: true })
@@ -150,17 +161,22 @@ export async function backfillChannel(
     return 0;
   }
 
+  const maxPages = viaSearch
+    ? MAX_SEARCH_BACKFILL_PAGES_PER_RUN
+    : MAX_BACKFILL_PAGES_PER_RUN;
+  const fetchPage = viaSearch
+    ? (token?: string) => searchChannelUploads(channel.id, token)
+    : (token?: string) =>
+        getUploadsPage(channel.uploadsPlaylistId!, token);
+
   let pageToken = whitelist.backfillPageToken ?? undefined;
   let added = 0;
 
-  for (let page = 0; page < MAX_BACKFILL_PAGES_PER_RUN; page++) {
+  for (let page = 0; page < maxPages; page++) {
     if (!(await isChannelSyncEnabled(profileId, channel.id))) break;
     let result: UploadsPage;
     try {
-      result = await getUploadsPage(
-        channel.uploadsPlaylistId,
-        pageToken
-      );
+      result = await fetchPage(pageToken);
     } catch (err) {
       // A dead uploads playlist can never be backfilled — retire it
       // instead of leaving the approval "Syncing…" forever.
@@ -210,7 +226,7 @@ export async function backfillChannel(
 // playlistItems 404s on — nothing to sync, now or later. Mark every
 // approval complete (the dead playlist is equally un-fetchable for all
 // profiles) and drop the id so polls stop spending quota on it.
-async function retireDeadUploadsPlaylist(channelId: string) {
+export async function retireDeadUploadsPlaylist(channelId: string) {
   await db
     .update(channels)
     .set({ uploadsPlaylistId: null })
@@ -234,20 +250,26 @@ export async function pollChannel(
   row: ChannelJoin
 ): Promise<number> {
   const { channel } = row;
-  if (!channel.uploadsPlaylistId) return 0;
+  const viaSearch = channel.syncViaSearch;
+  if (!viaSearch && !channel.uploadsPlaylistId) return 0;
   if (!(await isChannelSyncEnabled(profileId, channel.id))) return 0;
+
+  const maxPages = viaSearch
+    ? MAX_SEARCH_POLL_PAGES_PER_RUN
+    : MAX_POLL_PAGES_PER_RUN;
+  const fetchPage = viaSearch
+    ? (token?: string) => searchChannelUploads(channel.id, token)
+    : (token?: string) =>
+        getUploadsPage(channel.uploadsPlaylistId!, token);
 
   const newIds: string[] = [];
   let pageToken: string | undefined;
   let hitKnown = false;
 
-  for (let page = 0; page < MAX_POLL_PAGES_PER_RUN && !hitKnown; page++) {
+  for (let page = 0; page < maxPages && !hitKnown; page++) {
     let result: UploadsPage;
     try {
-      result = await getUploadsPage(
-        channel.uploadsPlaylistId,
-        pageToken
-      );
+      result = await fetchPage(pageToken);
     } catch (err) {
       // The playlist died since the backfill — retire it the same way.
       if (err instanceof YouTubeNotFoundError) {

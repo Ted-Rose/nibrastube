@@ -533,6 +533,37 @@ export async function getUploadsPage(
   };
 }
 
+// channelId-filtered video search, newest first — the only listing
+// that covers auto-generated "Topic" channels, whose uploads
+// playlist 404s. ~100 quota units per call vs ~1 for playlistItems,
+// so callers must restrict it to channels consented to search sync
+// (channels.syncViaSearch) and cap pages accordingly.
+export async function searchChannelUploads(
+  channelId: string,
+  pageToken?: string
+): Promise<UploadsPage> {
+  if (!API_KEY) throw new Error("YOUTUBE_API_KEY is not defined");
+
+  const response = await axios.get(`${BASE_URL}/search`, {
+    params: {
+      part: "id",
+      channelId,
+      type: "video",
+      order: "date",
+      maxResults: 50,
+      pageToken,
+      key: API_KEY,
+    },
+  });
+
+  return {
+    videoIds: (response.data.items || []).flatMap(
+      (item: YTSearchItem) => (item.id.videoId ? [item.id.videoId] : [])
+    ),
+    nextPageToken: response.data.nextPageToken,
+  };
+}
+
 // Accepts watch?v=, youtu.be/, /live/, /shorts/, /embed/ URLs,
 // music.youtube.com, junk params like si=, and bare 11-char IDs.
 const VIDEO_ID_RE = /^[A-Za-z0-9_-]{11}$/;

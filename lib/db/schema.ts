@@ -100,6 +100,11 @@ export const channels = pgTable("channels", {
   title: text("title").notNull(),
   thumbnail: text("thumbnail"),
   uploadsPlaylistId: text("uploads_playlist_id"),
+  // true = uploads playlist is missing/dead (auto-generated Topic
+  // channels advertise one that 404s) — sync pages
+  // search.list?channelId= instead, ~100 quota units/page vs ~1, so
+  // it's set only by explicit parent consent at approve time.
+  syncViaSearch: boolean("sync_via_search").default(false).notNull(),
   description: text("description"),
   country: text("country"),
   publishedAt: timestamp("published_at", { withTimezone: true }),

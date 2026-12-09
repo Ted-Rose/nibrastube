@@ -288,7 +288,9 @@ lib/
   feed-memory.ts                sessionStorage feed snapshots (key
                                 `nt:feed:<profile>:<query>`): order +
                                 depth + scroll restore, row merge
-                                helpers, nt:watchFrom marker
+                                helpers (also used to pin the watch
+                                queue to the displayed feed order),
+                                nt:watchFrom marker
   kid-avatars.ts                KID_AVATARS preset-emoji allow-list —
                                 shared by the settings picker and
                                 updateKidAvatar validation
@@ -622,7 +624,12 @@ docs/reviews/                   Committed Oct 2026 code audit —
   date ±1. Accepted drift: the decay factor keys off `lastSeenOn`,
   so a row re-seen on a new day mid-session nudges slightly. Keep
   the epoch plumbing if you touch the formula. Shelf cards don't
-  record impressions.
+  record impressions. The epoch echoes into watch links as `?fe=`
+  (paged grids + the two ranked home shelves) so the watch queue
+  ranks against the same impression state the kid saw; the
+  mounted WatchExperience further pins the queue to the
+  feed-memory snapshot's id order and freezes it against mid-watch
+  prop refreshes.
 - **Kids portal chrome:** the feed page has no footer — the parent
   gate is the lock icon in `KidsHeader` (`KidsFooterGate` with
   `variant="icon"`); the `/kids` picker keeps the labelled "footer"
@@ -664,7 +671,9 @@ docs/reviews/                   Committed Oct 2026 code audit —
   right queue — the home feed for the video shelves, `view=foryou`
   for the Picked-for-you shelf, `view=shorts` for the Shorts shelf,
   `view=liked` for the Liked shelf (playlist tiles deep-link to
-  their drill-in).
+  their drill-in). The two ranked shelves also append `?fe=` —
+  their own render epoch — so the rebuilt queue matches the shelf
+  the kid saw.
 - **Kids feed code is route-private:**
   `app/kids/[profileId]/_components/` holds the per-view server
   components (`videos-view`, `channels-view`, `liked-view`,

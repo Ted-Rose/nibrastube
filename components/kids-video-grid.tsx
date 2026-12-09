@@ -299,7 +299,13 @@ export function KidsVideoGrid({
         {rows.slice(0, visible).map(({ video, progress, reaction }, i) => (
           <VideoCard
             key={video.id}
-            href={`/kids/${profileId}/watch/${video.id}${feedQuery}`}
+            // Paged feeds echo their ranking epoch into the watch
+            // link so the autoplay queue ranks "as of" the same
+            // instant the kid saw — not tap time, when mid-session
+            // impressions would have re-ranked the neighbors.
+            href={`/kids/${profileId}/watch/${video.id}${feedQuery}${
+              epoch ? `${feedQuery ? "&" : "?"}fe=${epoch}` : ""
+            }`}
             video={video}
             profileId={profileId}
             progress={progress}

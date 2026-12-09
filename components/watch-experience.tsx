@@ -31,7 +31,11 @@ import { pickNextIndex } from "@/lib/autoplay";
 import { classifySwipe } from "@/lib/gestures";
 import type { SwipeDirection } from "@/lib/gestures";
 import { cn } from "@/lib/utils";
-import { takeWatchFrom } from "@/lib/feed-memory";
+import {
+  feedSnapshotOrder,
+  reorderByIds,
+  takeWatchFrom,
+} from "@/lib/feed-memory";
 import type { VideoReaction, WatchStatus } from "@/lib/kids-feed";
 import { loadedVideoId } from "@/lib/yt-player";
 
@@ -82,8 +86,53 @@ export function WatchExperience({
 }: WatchExperienceProps) {
   const router = useRouter();
   const portalUrl = `/kids/${profileId}${returnQuery}`;
-  const [index, setIndex] = useState(startIndex);
-  const indexRef = useRef(startIndex);
+
+  // The autoplay queue's order is the feed order the kid actually
+  // saw — the feed-memory snapshot taken on the card tap — not this
+  // render's re-rank, which browsed-to impressions, a daily reseed or
+  // deeper-page position can reshuffle. Snapshot ids supply the
+  // order; the server list supplies validated membership (rows the
+  // snapshot knew but the server no longer returns stay out — the
+  // whitelist check still governs what may play). No snapshot (deep
+  // link, expired storage) → the prop order stands as before.
+  const signatureOf = (list: PlaylistVideo[]) =>
+    list.map((v) => `${v.id}:${v.status}:${v.reaction}`).join("|");
+  const signature = signatureOf(playlist);
+  const [stable, setStable] = useState(() => {
+    const order = feedSnapshotOrder(profileId, returnQuery);
+    const list = order ? reorderByIds(playlist, order) : playlist;
+    const tappedId = playlist[startIndex]?.id;
+    const start = Math.max(
+      0,
+      list.findIndex((v) => v.id === tappedId)
+    );
+    return { signature, list, start };
+  });
+  if (stable.signature !== signature) {
+    // Later prop updates (a router.refresh) keep the established
+    // order — fresh rows patch in place, vanished ids drop out, new
+    // ids append — instead of reshuffling the queue mid-watch. A
+    // merge landing identical content keeps the same array so the
+    // player effect (keyed on it) doesn't recreate the iframe. The
+    // signature can't see startSeconds/title-only changes — a stale
+    // snapshot wins there; accepted per the review
+    // (watch-playback-apis #11).
+    const merged = reorderByIds(
+      playlist,
+      stable.list.map((v) => v.id)
+    );
+    setStable({
+      signature,
+      start: stable.start,
+      list:
+        signatureOf(merged) === signatureOf(stable.list)
+          ? stable.list
+          : merged,
+    });
+  }
+  const stablePlaylist = stable.list;
+  const [index, setIndex] = useState(stable.start);
+  const indexRef = useRef(stable.start);
   const containerRef = useRef<HTMLDivElement>(null);
   const mountRef = useRef<HTMLDivElement | null>(null);
   const advancingRef = useRef(false);
@@ -173,21 +222,6 @@ export function WatchExperience({
     profileId,
     latestRef
   );
-
-  // A router.refresh() lands with a content-identical playlist prop —
-  // hand the player effect a list stabilized on content
-  // (id:status:reaction sequence), not prop identity, so a refresh
-  // can't tear the iframe down and rebuild it. The signature can't
-  // see startSeconds/title-only changes — a stale snapshot wins
-  // there; accepted per the review (watch-playback-apis #11).
-  const signature = playlist
-    .map((v) => `${v.id}:${v.status}:${v.reaction}`)
-    .join("|");
-  const [stable, setStable] = useState({ signature, list: playlist });
-  if (stable.signature !== signature) {
-    setStable({ signature, list: playlist });
-  }
-  const stablePlaylist = stable.list;
 
   // Resolve a nav-stack id to a landable index — a mid-session unpin
   // leaves dangling entries (-1), entries pointing at the current
@@ -745,10 +779,11 @@ export function WatchExperience({
 
   // Clamp at render too: a Pusher refresh can shrink the playlist while
   // `index` still points past the new end (the effect clamp runs only
-  // after this render). Render reads the live `playlist` prop so titles
-  // stay fresh — ids/order can only differ in fields the signature
-  // doesn't cover.
-  const current = playlist[Math.min(index, playlist.length - 1)];
+  // after this render). Reads the merged queue — its rows are the
+  // freshest prop data while its order is the session's, so `index`
+  // always lands on the video the kid is actually watching.
+  const current =
+    stablePlaylist[Math.min(index, stablePlaylist.length - 1)];
 
   // Toggle a reaction on the video the player actually loaded
   // (latestRef), not playlist[index] — they can briefly diverge.

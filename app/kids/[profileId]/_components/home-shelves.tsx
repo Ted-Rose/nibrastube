@@ -10,6 +10,7 @@ import {
   getRecommendedVideos,
   kidsFeedQuery,
   kidsPortalUrl,
+  newFeedEpoch,
   type KidsFeedParams,
 } from "@/lib/kids-feed";
 
@@ -31,6 +32,11 @@ export async function HomeShelves({
   const type = feed.type;
   const minLen = feed.minLen;
   const maxLen = feed.maxLen;
+  // Ranking epoch for the two For-You shelves — stamped before the
+  // queries and echoed into their watch links (?fe=) so the watch
+  // page's autoplay queue ranks "as of" the instant these shelves
+  // were ordered, not tap time.
+  const epoch = newFeedEpoch();
   // Pool max is 3, so the 4th+ queries just queue behind the others.
   const [
     continueRows,
@@ -48,6 +54,7 @@ export async function HomeShelves({
           type,
           minLen,
           maxLen,
+          asOf: new Date(epoch),
         }),
     type === "videos"
       ? Promise.resolve([])
@@ -56,6 +63,7 @@ export async function HomeShelves({
           type: "shorts",
           minLen,
           maxLen,
+          asOf: new Date(epoch),
         }),
     getNewForYou(profileId, { type, minLen, maxLen }),
     getPlaylists(profileId),
@@ -86,8 +94,12 @@ export async function HomeShelves({
   const foryouFeedQuery = kidsFeedQuery(feed, { view: "foryou" });
   const shortsFeedQuery = kidsFeedQuery(feed, { view: "shorts" });
   const likedFeedQuery = kidsFeedQuery(feed, { view: "liked" });
-  const watchHref = (videoId: string, feedQuery: string) =>
-    `/kids/${profileId}/watch/${videoId}${feedQuery}`;
+  // `fe` carries the shelf's ranking epoch — only the For-You/Shorts
+  // links get it; the other shelves' queues aren't epoch-ranked.
+  const watchHref = (videoId: string, feedQuery: string, fe?: number) =>
+    `/kids/${profileId}/watch/${videoId}${feedQuery}${
+      fe ? `${feedQuery ? "&" : "?"}fe=${fe}` : ""
+    }`;
 
   return (
     <SaveToPlaylistProvider profileId={profileId} playlists={playlistRows}>
@@ -116,7 +128,7 @@ export async function HomeShelves({
           {pickedRows.map(({ video, progress, reaction }) => (
             <VideoCard
               key={video.id}
-              href={watchHref(video.id, foryouFeedQuery)}
+              href={watchHref(video.id, foryouFeedQuery, epoch)}
               video={video}
               profileId={profileId}
               progress={progress}
@@ -136,7 +148,7 @@ export async function HomeShelves({
           {shortsRows.map(({ video, progress, reaction }) => (
             <VideoCard
               key={video.id}
-              href={watchHref(video.id, shortsFeedQuery)}
+              href={watchHref(video.id, shortsFeedQuery, epoch)}
               video={video}
               profileId={profileId}
               progress={progress}

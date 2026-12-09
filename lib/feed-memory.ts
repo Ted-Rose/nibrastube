@@ -164,6 +164,19 @@ export function writeFeedSnapshot(key: string, snap: FeedSnapshot) {
   }
 }
 
+// The id order the kid actually saw on a feed — the watch queue's
+// source of truth. Paged snapshots carry their rows in display order;
+// non-paged carry orderIds. null when no usable snapshot exists, so
+// callers fail open to the server order.
+export function feedSnapshotOrder(
+  profileId: string,
+  feedQuery: string
+): string[] | null {
+  const snap = readFeedSnapshot(feedSnapshotKey(profileId, feedQuery));
+  if (!snap) return null;
+  return snap.rows ? snap.rows.map((r) => r.video.id) : snap.orderIds;
+}
+
 // Non-paged merge (snapshot restore AND pusher-refresh): reorder the
 // fresh complete list by the saved/current id order — ids still
 // present keep their slots with FRESH row data, vanished ids drop out
@@ -186,6 +199,28 @@ export function reorderRows(
   for (const row of fresh) {
     if (!used.has(row.video.id)) out.push(row);
   }
+  return out;
+}
+
+// reorderRows generalized to any {id} row — the watch queue's
+// PlaylistVideo shape: `fresh` supplies validated membership and row
+// data, `order` supplies positions (snapshot order at mount, the
+// established queue order on later merges so a refresh can't
+// reshuffle mid-watch).
+export function reorderByIds<T extends { id: string }>(
+  fresh: T[],
+  order: string[]
+): T[] {
+  const byId = new Map(fresh.map((row) => [row.id, row]));
+  const out: T[] = [];
+  for (const id of order) {
+    const row = byId.get(id);
+    if (row) {
+      out.push(row);
+      byId.delete(id);
+    }
+  }
+  out.push(...byId.values());
   return out;
 }
 

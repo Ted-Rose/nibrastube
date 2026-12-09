@@ -14,9 +14,11 @@ Every place the ranking feeds UI:
 - **"Picked for you" home shelf** (`home-shelves.tsx`) —
   `getRecommendedVideos({ limit: 20 })`, sitting between "Continue
   watching" and "New for you"; See-all -> `?view=foryou`. Skipped
-  under `?type=shorts` (the Shorts shelf covers it). Cards carry
-  the `view=foryou` feed params so the watch page rebuilds the
-  ranked queue.
+  under `?type=shorts` (the Shorts shelf covers it). The shelf is
+  ranked `asOf` a render-time `newFeedEpoch()` and its cards carry
+  the `view=foryou` feed params plus `?fe=<epoch>` so the watch
+  page rebuilds the ranked queue against the same impression
+  state the shelf displayed.
 - **`?view=foryou` feed** (`foryou-view.tsx`) — first page is
   `FOR_YOU_PAGE_SIZE` = 60 rows; the grid's sentinel calls the
   `loadMoreForYou` server action (`app/actions/kids-feed.ts`,
@@ -29,14 +31,18 @@ Every place the ranking feeds UI:
   at `limit: 20` also feeds the "Shorts" home shelf.
 - **Watch-page autoplay queue** — `watch/[videoId]/page.tsx`
   re-parses the clicked card's href feed params; for `foryou` /
-  `shorts` it re-runs `getRecommendedVideos` (first page only, so
-  autoplay sees the top 60 ranked rows) and `WatchExperience`
-  advances via `pickNextIndex` (`lib/autoplay.ts`): the first
-  unwatched video cyclically after the current, then a
-  started-not-finished one, else sequential wrap so the player
-  loops instead of exiting to the portal. Disliked and
-  unplayable/skipped videos count as tier-2 ("watched") in
-  `statusAt`, so autoplay avoids re-picking them.
+  `shorts` it re-runs `getRecommendedVideos` `asOf` the link's
+  `?fe=` epoch, paging until the tapped video shows up (10-page
+  cap, then the usual stale-link fallbacks) so a deep-feed card
+  can't miss the queue. `WatchExperience` then reorders that
+  server list to the tap-time feed-memory snapshot's id order —
+  the queue is what the kid actually saw, with membership still
+  server-validated — and advances via `pickNextIndex`
+  (`lib/autoplay.ts`): the first unwatched video cyclically after
+  the current, then a started-not-finished one, else sequential
+  wrap so the player loops instead of exiting to the portal.
+  Disliked and unplayable/skipped videos count as tier-2
+  ("watched") in `statusAt`, so autoplay avoids re-picking them.
 
 Every other tab is a mechanical sort over the same whitelist —
 **not** personalized ranking:
@@ -265,9 +271,11 @@ In words:
   server time (never the client clock); `day` is clamped to
   server UTC date ±1. Accepted drift: the decay factor keys off
   `last_seen_on`, so a row re-seen on a new day mid-session
-  nudges slightly (<= ~12·(1 − 0.5^(d/14))). Callers without
-  an epoch (shelves, watch-page queue) pass no `asOf` = "now",
-  no discount.
+  nudges slightly (<= ~12·(1 − 0.5^(d/14))). The epoch echoes
+  into watch links as `?fe=` (paged grids and the two ranked
+  home shelves), so the watch page's queue ranks against the
+  same impression state the kid saw. Callers without an epoch
+  pass no `asOf` = "now", no discount.
 - `current_date` drives the recency tiers, the freshness bonus,
   and the md5 seed — **never wrap this query in `unstable_cache`
   or "use cache"**: that would freeze the daily re-rank.
@@ -310,6 +318,14 @@ over, or the feed key changes (sort/filter/search/tab). This is
 deliberate: the freeze is the entire point of feed memory. It
 delays the ranking's reaction to new signals by up to 2 h; it
 does not corrupt it.
+
+The same snapshot pins the watch queue: `WatchExperience` merges
+its server playlist into `feedSnapshotOrder`'s saved id order at
+mount (`reorderByIds` — snapshot ids keep their slots with fresh
+row data, snapshot-only ids stay out so the whitelist check still
+governs, server extras append), and later `playlist` prop updates
+merge under the established order — a mid-watch refresh patches
+rows in place instead of reshuffling what comes next.
 
 ## Invariants
 

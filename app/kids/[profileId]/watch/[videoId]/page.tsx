@@ -7,6 +7,8 @@ import { getSession } from "@/lib/auth";
 import { canViewProfile } from "@/lib/profiles";
 import { WatchExperience } from "@/components/watch-experience";
 import {
+  clampFeedEpoch,
+  FOR_YOU_PAGE_SIZE,
   getKidsVideos,
   getLikedVideos,
   getPlaylistVideos,
@@ -15,6 +17,7 @@ import {
   kidsFeedQuery,
   parseKidsFeedParams,
   watchStatus,
+  type KidsType,
 } from "@/lib/kids-feed";
 
 interface WatchPageProps {
@@ -48,7 +51,21 @@ export default async function WatchPage({
   // filter, search, sort, shorts/videos type, length cap — or the
   // kid-ordered playlist queue. The Shorts feed is intrinsically type
   // "shorts".
-  const feed = parseKidsFeedParams(await searchParams);
+  const rawParams = await searchParams;
+  const feed = parseKidsFeedParams(rawParams);
+  // ?fe= echoes the feed's ranking epoch into the watch link — the
+  // queue's impression penalty then ranks "as of" the same instant
+  // the kid saw, so browsed-to impressions can't reshuffle the
+  // neighbors out from under the tapped card. Absent or junk → the
+  // penalty ranks at "now" (clampFeedEpoch falls back itself, but
+  // skip the param entirely when there is no epoch to honor).
+  const feRaw = Array.isArray(rawParams.fe)
+    ? rawParams.fe[0]
+    : rawParams.fe;
+  const asOf =
+    feRaw && /^\d+$/.test(feRaw)
+      ? clampFeedEpoch(Number(feRaw))
+      : undefined;
   const type = feed.view === "shorts" ? ("shorts" as const) : feed.type;
   const minLen = feed.minLen;
   const maxLen = feed.maxLen;
@@ -69,6 +86,42 @@ export default async function WatchPage({
   // Playlist queues advance in playlist order, history in most-recent-first
   // order — not unwatched-first.
   let sequential = playlistId !== null || history;
+  // For-You/Shorts queue: page the epoch-pinned ranking until the
+  // tapped video shows up. Only the first page used to be fetched, so
+  // a card deep in the feed fell through to the differently-ordered
+  // fallbacks below — autoplay then played whatever ranked next, not
+  // the video the kid saw next. Dedup guards a new pin shifting a
+  // page boundary mid-walk; the cap hands unfindable videos back to
+  // the fallbacks. ~10 pages covers realistic scroll depth.
+  const rankedQueue = async (params: {
+    q?: string;
+    type?: KidsType;
+    minLen?: number | null;
+    maxLen?: number | null;
+  }) => {
+    const rows: Awaited<ReturnType<typeof getRecommendedVideos>> = [];
+    const seen = new Set<string>();
+    for (
+      let offset = 0;
+      offset < FOR_YOU_PAGE_SIZE * 10 && !seen.has(videoId);
+      offset += FOR_YOU_PAGE_SIZE
+    ) {
+      const page = await getRecommendedVideos(profileId, {
+        ...params,
+        offset,
+        asOf,
+      });
+      if (page.length === 0) break;
+      for (const row of page) {
+        if (!seen.has(row.video.id)) {
+          seen.add(row.video.id);
+          rows.push(row);
+        }
+      }
+      if (page.length < FOR_YOU_PAGE_SIZE) break;
+    }
+    return rows;
+  };
   let rows = playlistId
     ? await getPlaylistVideos(profileId, playlistId, {
         q: feed.q,
@@ -87,12 +140,7 @@ export default async function WatchPage({
           })
         )
       : feed.view === "foryou" || feed.view === "shorts"
-        ? await getRecommendedVideos(profileId, {
-            q: feed.q,
-            type,
-            minLen,
-            maxLen,
-          })
+        ? await rankedQueue({ q: feed.q, type, minLen, maxLen })
         : feed.view === "liked"
           ? await getLikedVideos(profileId, {
               q: feed.q,
@@ -124,9 +172,9 @@ export default async function WatchPage({
       : history
         ? uniqueByVideo(await getWatchHistory(profileId))
         : feed.view === "foryou"
-          ? await getRecommendedVideos(profileId)
+          ? await rankedQueue({})
           : feed.view === "shorts"
-            ? await getRecommendedVideos(profileId, { type: "shorts" })
+            ? await rankedQueue({ type: "shorts" })
             : feed.view === "liked"
               ? await getLikedVideos(profileId)
               : await getKidsVideos(profileId, {

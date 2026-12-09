@@ -257,6 +257,7 @@ export default async function WatchPage({
       playlist={playlist}
       startIndex={currentIndex}
       returnQuery={kidsFeedQuery(feed)}
+      feedEpoch={asOf?.getTime()}
       sequential={sequential}
       swipeEnabled={profile.swipeEnabled}
       autoplayOnOpen={profile.autoplayOnOpen}

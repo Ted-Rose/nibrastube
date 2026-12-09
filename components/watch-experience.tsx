@@ -57,6 +57,11 @@ interface WatchExperienceProps {
   // Query string (incl. leading "?", or "") preserving the grid context —
   // view/channel/sort/q — the kid arrived from.
   returnQuery?: string;
+  // The ?fe= epoch the link carried (server ms), when the tap came
+  // from an epoch-ranked surface — a feed snapshot older than it
+  // describes a STALER displayed order than the prop ranking, so the
+  // mount merge skips it.
+  feedEpoch?: number;
   // Playlist queues advance strictly in order — (i + 1) % length instead
   // of the unwatched-first pickNextIndex — wrapping to the start at the
   // end, matching the "never exit to portal" behavior.
@@ -79,6 +84,7 @@ export function WatchExperience({
   playlist,
   startIndex,
   returnQuery = "",
+  feedEpoch,
   sequential = false,
   swipeEnabled,
   autoplayOnOpen,
@@ -99,7 +105,7 @@ export function WatchExperience({
     list.map((v) => `${v.id}:${v.status}:${v.reaction}`).join("|");
   const signature = signatureOf(playlist);
   const [stable, setStable] = useState(() => {
-    const order = feedSnapshotOrder(profileId, returnQuery);
+    const order = feedSnapshotOrder(profileId, returnQuery, feedEpoch);
     const list = order ? reorderByIds(playlist, order) : playlist;
     const tappedId = playlist[startIndex]?.id;
     const start = Math.max(

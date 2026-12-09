@@ -166,25 +166,21 @@ export function writeFeedSnapshot(key: string, snap: FeedSnapshot) {
 
 // The id order the kid actually saw on a feed — the watch queue's
 // source of truth. Paged snapshots carry their rows in display order;
-// non-paged carry orderIds. `minEpoch` rejects a paged snapshot older
-// than the watch link's own `?fe=` epoch: a fresher render (e.g. a
-// ranked shelf) is the truer source of what the kid just saw than a
-// stale tab visit's order. null when no usable snapshot exists, so
-// callers fail open to the server order.
+// non-paged carry orderIds. `linkEpoch` (the watch link's `?fe=`)
+// rejects a paged snapshot whose epoch differs: an epoch mismatch
+// means the tap came from a different render (e.g. a ranked shelf)
+// whose own order the prop ranking already reproduces — merging a
+// mismatched snapshot would override it with an unrelated ordering.
+// null when no usable snapshot exists, so callers fail open to the
+// server order.
 export function feedSnapshotOrder(
   profileId: string,
   feedQuery: string,
-  minEpoch?: number
+  linkEpoch?: number
 ): string[] | null {
   const snap = readFeedSnapshot(feedSnapshotKey(profileId, feedQuery));
   if (!snap) return null;
-  if (
-    snap.epoch !== undefined &&
-    minEpoch !== undefined &&
-    snap.epoch < minEpoch
-  ) {
-    return null;
-  }
+  if (linkEpoch !== undefined && snap.epoch !== linkEpoch) return null;
   return snap.rows ? snap.rows.map((r) => r.video.id) : snap.orderIds;
 }
 

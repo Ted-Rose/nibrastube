@@ -58,9 +58,10 @@ interface WatchExperienceProps {
   // view/channel/sort/q — the kid arrived from.
   returnQuery?: string;
   // The ?fe= epoch the link carried (server ms), when the tap came
-  // from an epoch-ranked surface — a feed snapshot older than it
-  // describes a STALER displayed order than the prop ranking, so the
-  // mount merge skips it.
+  // from an epoch-ranked surface — the mount merge only applies a
+  // feed snapshot whose epoch matches it exactly; a mismatched
+  // snapshot describes an unrelated render while the prop ranking
+  // already reproduces the tapped surface's own order.
   feedEpoch?: number;
   // Playlist queues advance strictly in order — (i + 1) % length instead
   // of the unwatched-first pickNextIndex — wrapping to the start at the
